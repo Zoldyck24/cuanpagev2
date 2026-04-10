@@ -16,11 +16,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
+  const [error, setError] = useState("")
   const { login, isLoading } = useAuth()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    await login(email, password)
+    setError("")
+    const result = await login(email, password)
+    if (result.error) {
+      setError(result.error === "Invalid login credentials" 
+        ? "Email atau password salah" 
+        : result.error)
+    }
   }
 
   return (
@@ -40,6 +47,13 @@ export default function LoginPage() {
             Masuk ke akun CuanPage kamu
           </p>
         </div>
+
+        {/* Error Message */}
+        {error && (
+          <div className="mb-4 p-3 bg-destructive/10 border border-destructive/20 rounded-xl text-sm text-destructive text-center">
+            {error}
+          </div>
+        )}
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">

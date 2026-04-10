@@ -16,12 +16,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Search, Eye, UserPlus } from "lucide-react"
-import { customers as dummyCustomers, formatRupiah, formatDate } from "@/lib/dummy-data"
+import { getCustomers, getOrders, getInvoices, formatRupiah, formatDate, type Profile } from "@/lib/supabase/queries"
 
-const statusTabs = ["Semua", "Active", "Inactive"]
+interface CustomerWithStats extends Profile {
+  totalOrders: number
+  totalSpent: number
+}
 
 function TableSkeleton() {
   return (
@@ -44,31 +46,49 @@ function TableSkeleton() {
 
 export default function CustomersPage() {
   const [search, setSearch] = useState("")
-  const [activeTab, setActiveTab] = useState("Semua")
   const [isLoading, setIsLoading] = useState(true)
+  const [customers, setCustomers] = useState<CustomerWithStats[]>([])
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsLoading(false)
-    }, 800)
-    return () => clearTimeout(timer)
+    async function loadData() {
+      try {
+        const [customersData, ordersData, invoicesData] = await Promise.all([
+          getCustomers(),
+          getOrders(),
+          getInvoices(),
+        ])
+        
+        // Calculate stats for each customer
+        const customersWithStats = customersData.map((customer) => {
+          const customerOrders = ordersData.filter(o => o.customer_id === customer.id)
+          const customerInvoices = invoicesData.filter(i => i.customer_id === customer.id)
+          const totalSpent = customerInvoices.reduce((sum, inv) => sum + (inv.paid_amount || 0), 0)
+          
+          return {
+            ...customer,
+            totalOrders: customerOrders.length,
+            totalSpent,
+          }
+        })
+        
+        setCustomers(customersWithStats)
+      } catch (error) {
+        console.error("Error loading customers:", error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+    
+    loadData()
   }, [])
 
-  // Derive status based on total orders
-  const customersWithStatus = dummyCustomers.map((customer) => ({
-    ...customer,
-    status: customer.totalOrders > 0 ? "Active" : "Inactive",
-  }))
-
-  const filteredCustomers = customersWithStatus.filter((customer) => {
+  const filteredCustomers = customers.filter((customer) => {
     const matchesSearch =
-      customer.name.toLowerCase().includes(search.toLowerCase()) ||
-      customer.email.toLowerCase().includes(search.toLowerCase()) ||
-      customer.whatsapp.includes(search)
+      (customer.full_name || "").toLowerCase().includes(search.toLowerCase()) ||
+      (customer.email || "").toLowerCase().includes(search.toLowerCase()) ||
+      (customer.whatsapp || "").includes(search)
 
-    const matchesStatus = activeTab === "Semua" || customer.status === activeTab
-
-    return matchesSearch && matchesStatus
+    return matchesSearch
   })
 
   return (
@@ -96,15 +116,6 @@ export default function CustomersPage() {
                 className="pl-10"
               />
             </div>
-            <Tabs value={activeTab} onValueChange={setActiveTab}>
-              <TabsList>
-                {statusTabs.map((tab) => (
-                  <TabsTrigger key={tab} value={tab}>
-                    {tab}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
           </div>
         </CardHeader>
         <CardContent>
@@ -130,27 +141,27 @@ export default function CustomersPage() {
                       <div className="flex items-center gap-3">
                         <Avatar className="h-8 w-8">
                           <AvatarFallback className="bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400">
-                            {customer.name.charAt(0)}
+                            {(customer.full_name || "?").charAt(0)}
                           </AvatarFallback>
                         </Avatar>
                         <div>
-                          <p className="font-medium">{customer.name}</p>
+                          <p className="font-medium">{customer.full_name || "-"}</p>
                           <Badge
                             variant="secondary"
                             className={
-                              customer.status === "Active"
+                              customer.totalOrders > 0
                                 ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
                                 : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-400"
                             }
                           >
-                            {customer.status}
+                            {customer.totalOrders > 0 ? "Active" : "Inactive"}
                           </Badge>
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell>{customer.email}</TableCell>
-                    <TableCell>{customer.whatsapp}</TableCell>
-                    <TableCell>{formatDate(customer.createdAt)}</TableCell>
+                    <TableCell>{customer.email || "-"}</TableCell>
+                    <TableCell>{customer.whatsapp || "-"}</TableCell>
+                    <TableCell>{formatDate(customer.created_at)}</TableCell>
                     <TableCell>{customer.totalOrders}</TableCell>
                     <TableCell>{formatRupiah(customer.totalSpent)}</TableCell>
                     <TableCell className="text-right">

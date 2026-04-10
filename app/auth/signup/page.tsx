@@ -35,7 +35,10 @@ export default function SignupPage() {
       return
     }
 
-    await signup({ name, email, whatsapp, password })
+    const result = await signup({ name, email, whatsapp, password })
+    if (result.error) {
+      setError(result.error)
+    }
   }
 
   return (

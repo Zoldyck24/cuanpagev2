@@ -33,13 +33,23 @@ import {
   ResponsiveContainer,
 } from "recharts"
 import { 
-  orders, 
-  revenueData, 
-  getStats, 
-  orderStatusLabels, 
+  getOrders,
+  getAdminDashboardStats,
+  getMonthlyRevenue,
+  getCustomers,
   formatRupiah, 
-  formatDate 
-} from "@/lib/dummy-data"
+  formatDate,
+  type Order,
+} from "@/lib/supabase/queries"
+
+const orderStatusLabels: Record<string, string> = {
+  pending: "Menunggu",
+  in_progress: "Dikerjakan",
+  review: "Review",
+  revision: "Revisi",
+  completed: "Selesai",
+  cancelled: "Dibatalkan",
+}
 
 const statusColors: Record<string, string> = {
   pending: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
@@ -69,23 +79,52 @@ function TableSkeleton() {
 
 export default function AdminDashboardPage() {
   const [isLoading, setIsLoading] = useState(true)
-  const stats = getStats()
-  const recentOrders = orders.slice(0, 10)
-  const chartData = revenueData.slice(-6)
+  const [orders, setOrders] = useState<Order[]>([])
+  const [stats, setStats] = useState({
+    totalOrders: 0,
+    activeOrders: 0,
+    completedOrders: 0,
+    totalRevenue: 0,
+    pendingRevenue: 0,
+    unreadMessages: 0,
+    overdueInvoices: 0,
+  })
+  const [totalCustomers, setTotalCustomers] = useState(0)
+  const [chartData, setChartData] = useState<{ month: string; revenue: number }[]>([])
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsLoading(false)
-    }, 800)
-    return () => clearTimeout(timer)
+    async function loadData() {
+      try {
+        const [ordersData, statsData, revenueData, customersData] = await Promise.all([
+          getOrders(),
+          getAdminDashboardStats(),
+          getMonthlyRevenue(),
+          getCustomers(),
+        ])
+        
+        setOrders(ordersData)
+        setStats(statsData)
+        setTotalCustomers(customersData.length)
+        setChartData(revenueData.slice(-6))
+      } catch (error) {
+        console.error("Error loading dashboard data:", error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+    
+    loadData()
   }, [])
 
+  const recentOrders = orders.slice(0, 10)
+
   const statsData = [
-    { label: "Total Pelanggan", value: stats.totalCustomers.toString(), icon: Users, change: "+12%" },
-    { label: "Pesanan Aktif", value: stats.activeOrders.toString(), icon: ShoppingBag, change: "+5%" },
-    { label: "Invoice Belum Bayar", value: stats.unpaidInvoices.toString(), icon: FileText, change: "-2" },
-    { label: "Revenue", value: formatRupiah(stats.totalRevenue), icon: DollarSign, change: "+18%" },
+    { label: "Total Pelanggan", value: totalCustomers.toString(), icon: Users, change: "" },
+    { label: "Pesanan Aktif", value: stats.activeOrders.toString(), icon: ShoppingBag, change: "" },
+    { label: "Invoice Belum Bayar", value: stats.overdueInvoices.toString(), icon: FileText, change: "" },
+    { label: "Revenue", value: formatRupiah(stats.totalRevenue), icon: DollarSign, change: "" },
   ]
+
   return (
     <div className="p-6">
       <div className="mb-8">
@@ -103,8 +142,11 @@ export default function AdminDashboardPage() {
                 <div className="flex items-start justify-between">
                   <div>
                     <p className="text-sm text-muted-foreground">{stat.label}</p>
-                    <p className="text-2xl font-bold text-foreground mt-1">{stat.value}</p>
-                    <p className="text-xs text-green-600 mt-1">{stat.change}</p>
+                    {isLoading ? (
+                      <Skeleton className="h-8 w-24 mt-1" />
+                    ) : (
+                      <p className="text-2xl font-bold text-foreground mt-1">{stat.value}</p>
+                    )}
                   </div>
                   <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg">
                     <Icon className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
@@ -118,17 +160,23 @@ export default function AdminDashboardPage() {
 
       {/* Quick Actions */}
       <div className="flex flex-wrap gap-3 mb-8">
-        <Button className="bg-indigo-600 hover:bg-indigo-700 text-white">
-          <Plus className="h-4 w-4 mr-2" />
-          Pesanan Baru
+        <Button className="bg-indigo-600 hover:bg-indigo-700 text-white" asChild>
+          <Link href="/admin/orders">
+            <Plus className="h-4 w-4 mr-2" />
+            Pesanan Baru
+          </Link>
         </Button>
-        <Button variant="outline">
-          <Plus className="h-4 w-4 mr-2" />
-          Buat Invoice
+        <Button variant="outline" asChild>
+          <Link href="/admin/invoices/new">
+            <Plus className="h-4 w-4 mr-2" />
+            Buat Invoice
+          </Link>
         </Button>
-        <Button variant="outline">
-          <Plus className="h-4 w-4 mr-2" />
-          Tambah Pelanggan
+        <Button variant="outline" asChild>
+          <Link href="/admin/customers">
+            <Plus className="h-4 w-4 mr-2" />
+            Lihat Pelanggan
+          </Link>
         </Button>
       </div>
 
@@ -144,6 +192,10 @@ export default function AdminDashboardPage() {
           <CardContent>
             {isLoading ? (
               <TableSkeleton />
+            ) : recentOrders.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground">
+                Belum ada pesanan
+              </div>
             ) : (
               <Table>
                 <TableHeader>
@@ -159,15 +211,15 @@ export default function AdminDashboardPage() {
                 <TableBody>
                   {recentOrders.map((order) => (
                     <TableRow key={order.id}>
-                      <TableCell className="font-medium">{order.id}</TableCell>
-                      <TableCell>{order.customerName}</TableCell>
-                      <TableCell>{order.service}</TableCell>
+                      <TableCell className="font-medium">{order.order_number}</TableCell>
+                      <TableCell>{order.customer?.full_name || "-"}</TableCell>
+                      <TableCell>{order.service?.name || "-"}</TableCell>
                       <TableCell>
                         <Badge className={statusColors[order.status]} variant="secondary">
                           {orderStatusLabels[order.status]}
                         </Badge>
                       </TableCell>
-                      <TableCell>{formatDate(order.createdAt)}</TableCell>
+                      <TableCell>{formatDate(order.created_at)}</TableCell>
                       <TableCell className="text-right">
                         <Button variant="ghost" size="sm" asChild>
                           <Link href={`/admin/orders/${order.id}`}>
@@ -189,25 +241,31 @@ export default function AdminDashboardPage() {
             <CardTitle className="text-lg">Revenue 6 Bulan Terakhir</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                <XAxis dataKey="month" className="text-xs" />
-                <YAxis
-                  tickFormatter={(value) => `${(value / 1000000).toFixed(0)}jt`}
-                  className="text-xs"
-                />
-                <Tooltip
-                  formatter={(value: number) => [formatRupiah(value), "Revenue"]}
-                  contentStyle={{
-                    backgroundColor: "hsl(var(--card))",
-                    border: "1px solid hsl(var(--border))",
-                    borderRadius: "8px",
-                  }}
-                />
-                <Bar dataKey="revenue" fill="#6366F1" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {isLoading ? (
+              <div className="h-[300px] flex items-center justify-center">
+                <Skeleton className="h-full w-full" />
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                  <XAxis dataKey="month" className="text-xs" />
+                  <YAxis
+                    tickFormatter={(value) => `${(value / 1000000).toFixed(0)}jt`}
+                    className="text-xs"
+                  />
+                  <Tooltip
+                    formatter={(value: number) => [formatRupiah(value), "Revenue"]}
+                    contentStyle={{
+                      backgroundColor: "hsl(var(--card))",
+                      border: "1px solid hsl(var(--border))",
+                      borderRadius: "8px",
+                    }}
+                  />
+                  <Bar dataKey="revenue" fill="#6366F1" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </CardContent>
         </Card>
       </div>

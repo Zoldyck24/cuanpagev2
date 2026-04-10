@@ -29,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Plus, Edit, Package } from "lucide-react"
 import { toast } from "sonner"
-import { services as dummyServices, formatRupiah } from "@/lib/dummy-data"
+import { getServices, createService, updateService, formatRupiah, type Service } from "@/lib/supabase/queries"
 
 function TableSkeleton() {
   return (
@@ -51,34 +51,83 @@ function TableSkeleton() {
 
 export default function ServicesPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [editingService, setEditingService] = useState<typeof dummyServices[0] | null>(null)
+  const [editingService, setEditingService] = useState<Service | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  const [services, setServices] = useState<Service[]>([])
+  
+  // Form state
+  const [formData, setFormData] = useState({
+    name: "",
+    description: "",
+    price: 0,
+    estimated_days: 7,
+    max_slots: 10,
+    is_active: true,
+  })
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsLoading(false)
-    }, 800)
-    return () => clearTimeout(timer)
+    loadServices()
   }, [])
 
-  const handleEdit = (service: typeof dummyServices[0]) => {
+  async function loadServices() {
+    try {
+      const data = await getServices()
+      setServices(data)
+    } catch (error) {
+      console.error("Error loading services:", error)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleEdit = (service: Service) => {
     setEditingService(service)
+    setFormData({
+      name: service.name,
+      description: service.description || "",
+      price: service.price,
+      estimated_days: service.estimated_days,
+      max_slots: service.max_slots,
+      is_active: service.is_active,
+    })
     setIsDialogOpen(true)
   }
 
   const handleAddNew = () => {
     setEditingService(null)
+    setFormData({
+      name: "",
+      description: "",
+      price: 0,
+      estimated_days: 7,
+      max_slots: 10,
+      is_active: true,
+    })
     setIsDialogOpen(true)
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     setIsSaving(true)
-    setTimeout(() => {
-      setIsSaving(false)
+    try {
+      if (editingService) {
+        await updateService(editingService.id, formData)
+        toast.success("Layanan berhasil diperbarui")
+      } else {
+        await createService({
+          ...formData,
+          filled_slots: 0,
+        })
+        toast.success("Layanan baru berhasil ditambahkan")
+      }
       setIsDialogOpen(false)
-      toast.success(editingService ? "Layanan berhasil diperbarui" : "Layanan baru berhasil ditambahkan")
-    }, 1000)
+      loadServices()
+    } catch (error) {
+      console.error("Error saving service:", error)
+      toast.error("Gagal menyimpan layanan")
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -103,7 +152,11 @@ export default function ServicesPage() {
                 <Package className="h-5 w-5 text-indigo-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{dummyServices.length}</p>
+                {isLoading ? (
+                  <Skeleton className="h-8 w-12" />
+                ) : (
+                  <p className="text-2xl font-bold">{services.length}</p>
+                )}
                 <p className="text-sm text-muted-foreground">Total Layanan</p>
               </div>
             </div>
@@ -116,7 +169,11 @@ export default function ServicesPage() {
                 <Package className="h-5 w-5 text-green-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{dummyServices.filter(s => s.isActive).length}</p>
+                {isLoading ? (
+                  <Skeleton className="h-8 w-12" />
+                ) : (
+                  <p className="text-2xl font-bold">{services.filter(s => s.is_active).length}</p>
+                )}
                 <p className="text-sm text-muted-foreground">Aktif</p>
               </div>
             </div>
@@ -129,7 +186,11 @@ export default function ServicesPage() {
                 <Package className="h-5 w-5 text-red-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{dummyServices.filter(s => s.filledSlots >= s.maxSlots).length}</p>
+                {isLoading ? (
+                  <Skeleton className="h-8 w-12" />
+                ) : (
+                  <p className="text-2xl font-bold">{services.filter(s => s.filled_slots >= s.max_slots).length}</p>
+                )}
                 <p className="text-sm text-muted-foreground">Slot Penuh</p>
               </div>
             </div>
@@ -144,6 +205,10 @@ export default function ServicesPage() {
         <CardContent>
           {isLoading ? (
             <TableSkeleton />
+          ) : services.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              Belum ada layanan. Klik &ldquo;Tambah Layanan&rdquo; untuk menambahkan.
+            </div>
           ) : (
             <Table>
               <TableHeader>
@@ -158,16 +223,16 @@ export default function ServicesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {dummyServices.map((service) => (
+                {services.map((service) => (
                   <TableRow key={service.id}>
                     <TableCell className="font-medium">{service.name}</TableCell>
                     <TableCell>{formatRupiah(service.price)}</TableCell>
-                    <TableCell>{service.estimatedDays > 0 ? `${service.estimatedDays} hari` : "Bulanan"}</TableCell>
-                    <TableCell>{service.maxSlots}</TableCell>
+                    <TableCell>{service.estimated_days > 0 ? `${service.estimated_days} hari` : "Bulanan"}</TableCell>
+                    <TableCell>{service.max_slots}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <span>{service.filledSlots}</span>
-                        {service.filledSlots >= service.maxSlots && (
+                        <span>{service.filled_slots}</span>
+                        {service.filled_slots >= service.max_slots && (
                           <Badge className="bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400" variant="secondary">
                             Full
                           </Badge>
@@ -178,12 +243,12 @@ export default function ServicesPage() {
                       <Badge
                         variant="secondary"
                         className={
-                          service.isActive
+                          service.is_active
                             ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
                             : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-400"
                         }
                       >
-                        {service.isActive ? "Aktif" : "Nonaktif"}
+                        {service.is_active ? "Aktif" : "Nonaktif"}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
@@ -218,7 +283,8 @@ export default function ServicesPage() {
               <Label>Nama Layanan</Label>
               <Input
                 placeholder="Contoh: Landing Page"
-                defaultValue={editingService?.name}
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 className="mt-1"
               />
             </div>
@@ -226,6 +292,8 @@ export default function ServicesPage() {
               <Label>Deskripsi</Label>
               <Textarea
                 placeholder="Deskripsi singkat layanan..."
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                 className="mt-1"
                 rows={3}
               />
@@ -236,7 +304,8 @@ export default function ServicesPage() {
                 <Input
                   type="number"
                   placeholder="0"
-                  defaultValue={editingService?.price}
+                  value={formData.price}
+                  onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) })}
                   className="mt-1"
                 />
               </div>
@@ -245,7 +314,8 @@ export default function ServicesPage() {
                 <Input
                   type="number"
                   placeholder="7"
-                  defaultValue={editingService?.estimatedDays}
+                  value={formData.estimated_days}
+                  onChange={(e) => setFormData({ ...formData, estimated_days: Number(e.target.value) })}
                   className="mt-1"
                 />
               </div>
@@ -255,13 +325,17 @@ export default function ServicesPage() {
               <Input
                 type="number"
                 placeholder="0"
-                defaultValue={editingService?.maxSlots}
+                value={formData.max_slots}
+                onChange={(e) => setFormData({ ...formData, max_slots: Number(e.target.value) })}
                 className="mt-1"
               />
             </div>
             <div className="flex items-center justify-between">
               <Label>Status Aktif</Label>
-              <Switch defaultChecked={editingService?.isActive ?? true} />
+              <Switch 
+                checked={formData.is_active} 
+                onCheckedChange={(checked) => setFormData({ ...formData, is_active: checked })}
+              />
             </div>
           </div>
           <DialogFooter>
@@ -271,7 +345,7 @@ export default function ServicesPage() {
             <Button
               className="bg-indigo-600 hover:bg-indigo-700 text-white"
               onClick={handleSave}
-              disabled={isSaving}
+              disabled={isSaving || !formData.name}
             >
               {isSaving ? <><Spinner className="mr-2" />Menyimpan...</> : editingService ? "Simpan Perubahan" : "Tambah Layanan"}
             </Button>

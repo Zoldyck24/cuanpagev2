@@ -19,7 +19,16 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Search, Eye, Plus } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
-import { orders as dummyOrders, orderStatusLabels, formatDate, formatRupiah } from "@/lib/dummy-data"
+import { getOrders, formatDate, formatRupiah, type Order } from "@/lib/supabase/queries"
+
+const orderStatusLabels: Record<string, string> = {
+  pending: "Menunggu",
+  in_progress: "Dikerjakan",
+  review: "Review",
+  revision: "Revisi",
+  completed: "Selesai",
+  cancelled: "Dibatalkan",
+}
 
 const statusColors: Record<string, string> = {
   pending: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
@@ -61,21 +70,28 @@ export default function OrdersPage() {
   const [search, setSearch] = useState("")
   const [activeTab, setActiveTab] = useState("all")
   const [isLoading, setIsLoading] = useState(true)
-  const [orders, setOrders] = useState(dummyOrders)
+  const [orders, setOrders] = useState<Order[]>([])
 
   useEffect(() => {
-    // Simulate loading
-    const timer = setTimeout(() => {
-      setIsLoading(false)
-    }, 800)
-    return () => clearTimeout(timer)
+    async function loadOrders() {
+      try {
+        const data = await getOrders()
+        setOrders(data)
+      } catch (error) {
+        console.error("Error loading orders:", error)
+      } finally {
+        setIsLoading(false)
+      }
+    }
+    
+    loadOrders()
   }, [])
 
   const filteredOrders = orders.filter((order) => {
     const matchesSearch =
-      order.id.toLowerCase().includes(search.toLowerCase()) ||
-      order.customerName.toLowerCase().includes(search.toLowerCase()) ||
-      order.service.toLowerCase().includes(search.toLowerCase())
+      order.order_number.toLowerCase().includes(search.toLowerCase()) ||
+      (order.customer?.full_name || "").toLowerCase().includes(search.toLowerCase()) ||
+      (order.service?.name || "").toLowerCase().includes(search.toLowerCase())
 
     const matchesStatus = activeTab === "all" || order.status === activeTab
 
@@ -138,11 +154,11 @@ export default function OrdersPage() {
               <TableBody>
                 {filteredOrders.map((order) => (
                   <TableRow key={order.id}>
-                    <TableCell className="font-medium">{order.id}</TableCell>
-                    <TableCell>{order.customerName}</TableCell>
-                    <TableCell>{order.service}</TableCell>
+                    <TableCell className="font-medium">{order.order_number}</TableCell>
+                    <TableCell>{order.customer?.full_name || "-"}</TableCell>
+                    <TableCell>{order.service?.name || "-"}</TableCell>
                     <TableCell>{formatRupiah(order.price)}</TableCell>
-                    <TableCell>{formatDate(order.deadline)}</TableCell>
+                    <TableCell>{order.deadline ? formatDate(order.deadline) : "-"}</TableCell>
                     <TableCell>
                       <Badge className={statusColors[order.status]} variant="secondary">
                         {orderStatusLabels[order.status]}

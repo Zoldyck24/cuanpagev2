@@ -3,6 +3,8 @@
 import * as React from "react"
 import { createContext, useContext, useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
+import { createClient } from "@/lib/supabase/client"
+import type { User as SupabaseUser } from "@supabase/supabase-js"
 
 interface User {
   id: string
@@ -14,10 +16,11 @@ interface User {
 
 interface AuthContextType {
   user: User | null
+  supabaseUser: SupabaseUser | null
   isLoading: boolean
-  login: (email: string, password: string) => Promise<void>
-  signup: (data: SignupData) => Promise<void>
-  logout: () => void
+  login: (email: string, password: string) => Promise<{ error?: string }>
+  signup: (data: SignupData) => Promise<{ error?: string }>
+  logout: () => Promise<void>
 }
 
 interface SignupData {
@@ -31,76 +34,147 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const router = useRouter()
+  const supabase = createClient()
 
   useEffect(() => {
-    // Check for stored user on mount
-    const storedUser = localStorage.getItem("cuanpage_user")
-    if (storedUser) {
-      setUser(JSON.parse(storedUser))
+    // Get initial session
+    const getSession = async () => {
+      const { data: { session } } = await supabase.auth.getSession()
+      
+      if (session?.user) {
+        setSupabaseUser(session.user)
+        await fetchUserProfile(session.user.id)
+      }
+      setIsLoading(false)
     }
-    setIsLoading(false)
+
+    getSession()
+
+    // Listen for auth changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (event, session) => {
+        if (event === "SIGNED_IN" && session?.user) {
+          setSupabaseUser(session.user)
+          await fetchUserProfile(session.user.id)
+        } else if (event === "SIGNED_OUT") {
+          setUser(null)
+          setSupabaseUser(null)
+        }
+      }
+    )
+
+    return () => {
+      subscription.unsubscribe()
+    }
   }, [])
 
-  const login = async (email: string, password: string) => {
-    // Simulate login - in production, this would hit an API
+  const fetchUserProfile = async (userId: string) => {
+    const { data: profile, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .single()
+
+    if (error) {
+      console.error("Error fetching profile:", error)
+      return
+    }
+
+    if (profile) {
+      setUser({
+        id: profile.id,
+        name: profile.full_name || profile.email?.split("@")[0] || "User",
+        email: profile.email || "",
+        whatsapp: profile.whatsapp || undefined,
+        role: profile.role as "admin" | "customer",
+      })
+    }
+  }
+
+  const login = async (email: string, password: string): Promise<{ error?: string }> => {
     setIsLoading(true)
     
-    // Simulate network delay
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    
-    // Role logic: admin@cuanpage.com → admin, else → customer
-    const isAdmin = email === "admin@cuanpage.com"
-    
-    const userData: User = {
-      id: Math.random().toString(36).substr(2, 9),
-      name: isAdmin ? "Admin CuanPage" : email.split("@")[0],
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
-      role: isAdmin ? "admin" : "customer",
+      password,
+    })
+
+    if (error) {
+      setIsLoading(false)
+      return { error: error.message }
     }
+
+    if (data.user) {
+      await fetchUserProfile(data.user.id)
+      
+      // Get the user's role to redirect appropriately
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", data.user.id)
+        .single()
+
+      setIsLoading(false)
+      
+      if (profile?.role === "admin") {
+        router.push("/admin")
+      } else {
+        router.push("/dashboard")
+      }
+    }
+
+    return {}
+  }
+
+  const signup = async (data: SignupData): Promise<{ error?: string }> => {
+    setIsLoading(true)
     
-    setUser(userData)
-    localStorage.setItem("cuanpage_user", JSON.stringify(userData))
+    const { data: authData, error } = await supabase.auth.signUp({
+      email: data.email,
+      password: data.password,
+      options: {
+        emailRedirectTo: process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL ?? 
+          `${window.location.origin}/auth/callback`,
+        data: {
+          full_name: data.name,
+          whatsapp: data.whatsapp,
+        },
+      },
+    })
+
+    if (error) {
+      setIsLoading(false)
+      return { error: error.message }
+    }
+
     setIsLoading(false)
     
-    // Redirect based on role
-    if (isAdmin) {
-      router.push("/admin")
-    } else {
+    // If email confirmation is required, redirect to success page
+    if (authData.user && !authData.session) {
+      router.push("/auth/sign-up-success")
+      return {}
+    }
+
+    // If session exists immediately (email confirmation disabled)
+    if (authData.session) {
       router.push("/dashboard")
     }
+
+    return {}
   }
 
-  const signup = async (data: SignupData) => {
-    setIsLoading(true)
-    
-    // Simulate network delay
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    
-    const userData: User = {
-      id: Math.random().toString(36).substr(2, 9),
-      name: data.name,
-      email: data.email,
-      whatsapp: data.whatsapp,
-      role: "customer",
-    }
-    
-    setUser(userData)
-    localStorage.setItem("cuanpage_user", JSON.stringify(userData))
-    setIsLoading(false)
-    
-    router.push("/dashboard")
-  }
-
-  const logout = () => {
+  const logout = async () => {
+    await supabase.auth.signOut()
     setUser(null)
-    localStorage.removeItem("cuanpage_user")
+    setSupabaseUser(null)
     router.push("/")
   }
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, signup, logout }}>
+    <AuthContext.Provider value={{ user, supabaseUser, isLoading, login, signup, logout }}>
       {children}
     </AuthContext.Provider>
   )
